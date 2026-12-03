@@ -713,9 +713,14 @@ export class ModalEditor extends CustomEditor {
       buildVisualLineMap?: (width: number) => LayoutRowSpan[];
     };
     const layoutText = host.layoutText;
-    if (typeof layoutText !== "function" || typeof host.buildVisualLineMap !== "function") return;
+    const buildVisualLineMap = host.buildVisualLineMap;
+    if (typeof layoutText !== "function" || typeof buildVisualLineMap !== "function") return;
+    const wrapWidth = (width: number) => this.layoutWidthForMarker(width);
+    host.buildVisualLineMap = (width: number) =>
+      buildVisualLineMap.call(this, wrapWidth(width));
     host.layoutText = (width: number) => {
-      const rows = layoutText.call(this, width);
+      const wrapped = wrapWidth(width);
+      const rows = layoutText.call(this, wrapped);
       if (!isVisualMode(this.mode)) return rows;
       try {
         const lines = this.getLines();
@@ -726,7 +731,7 @@ export class ModalEditor extends CustomEditor {
           lines,
         );
         const map = host.buildVisualLineMap!.call(this, width);
-        return paintVisualRows(rows, map, spans, this.selectionColor, width, visibleWidth);
+        return paintVisualRows(rows, map, spans, this.selectionColor, wrapped, visibleWidth);
       } catch {
         return rows;
       }
@@ -5773,18 +5778,32 @@ export class ModalEditor extends CustomEditor {
     }
   }
 
+  /**
+   * Columns the prompt marker takes on the first line, or 0 when it is off.
+   * The layout and the row map must share this width, or the cursor maps to a
+   * row other than the one rendered.
+   */
+  private promptMarkerWidth(width: number): number {
+    if (!this.promptMarker || !this.getModeLabelColorizer()) return 0;
+    const markerWidth = visibleWidth(` ${MODE_MARKER[this.mode]} `) + 1;
+    return markerWidth >= width ? 0 : markerWidth;
+  }
+
+  private layoutWidthForMarker(width: number): number {
+    return Math.max(1, width - this.promptMarkerWidth(width));
+  }
+
   /** ` N ` plus a background-padded space, painted with the footer label's colors. */
   private applyPromptMarker(lines: string[], width: number): number {
     // The base render is [top border, ...text lines, bottom border], so the
     // first composer line sits at index 1.
-    if (!this.promptMarker || lines.length < 3) return 0;
+    const markerWidth = this.promptMarkerWidth(width);
+    if (markerWidth === 0 || lines.length < 3) return 0;
     const raw = ` ${MODE_MARKER[this.mode]} `;
-    const colorize = this.getModeLabelColorizer();
+    const colorize = this.getModeLabelColorizer()!;
     const bg = this.getMarkerBgColorizer();
-    const marker = colorize ? colorize(raw) : raw;
+    const marker = colorize(raw);
     const padding = bg ? bg(" ") : " ";
-    const markerWidth = visibleWidth(raw) + 1;
-    if (markerWidth >= width) return 0;
     lines[1] = marker + padding + sliceByColumn(lines[1], 0, width - markerWidth);
     return markerWidth;
   }
